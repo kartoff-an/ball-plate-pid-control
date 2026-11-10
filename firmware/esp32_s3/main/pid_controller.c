@@ -30,7 +30,6 @@
 #include "ball_measurement.h"
 #include "pca9685.h"
 #include "telemetry.h"
-#include "kalman_filter.h"
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -81,9 +80,8 @@
 #define SERVO_X_SIGN                -1.0f
 #define SERVO_Y_SIGN                -1.0f
 
-#define SETPOINT_RAMP_RATE_MM_S     80.0f
-#define INTEGRAL_DEADBAND_MM        0.15f
-#define INTEGRAL_LIMIT_MM           100.0f
+#define SETPOINT_RAMP_RATE_MM_S          80.0f
+#define VELOCITY_FILTER_TIME_CONSTANT_S  0.05f
 
 #define CONTROL_OUTPUT_ENABLED      1
 
@@ -98,8 +96,6 @@ static float s_target_x_mm = 0.0f;
 static float s_target_y_mm = 0.0f;
 static float s_requested_target_x_mm = 0.0f;
 static float s_requested_target_y_mm = 0.0f;
-
-static kalman_filter_t s_ball_filter;
 
 static bool s_controller_enabled = false;
 static bool s_reset_requested = false;
@@ -151,6 +147,12 @@ static float ramp_to_target(float current, float target, float dt_seconds)
     const float max_step = SETPOINT_RAMP_RATE_MM_S * dt_seconds;
     const float delta = target - current;
     return current + clampf(delta, -max_step, max_step);
+}
+
+static float low_pass_filter(float input, float previous_output, float dt_seconds)
+{
+    const float alpha = dt_seconds / (VELOCITY_FILTER_TIME_CONSTANT_S + dt_seconds);
+    return previous_output + alpha * (input - previous_output);
 }
 
 static float pixels_to_mm(float pixel, float center_pixel)
@@ -236,23 +238,17 @@ static float pid_update(pid_axis_t *pid, float error, float velocity_mm_s, float
     const float derivative = -velocity_mm_s;
     const float proportional = kp * error;
     const float derivative_term = kd * derivative;
-    const float output_without_integral = proportional + derivative_term;
 
-    const bool should_integrate = fabsf(error) > INTEGRAL_DEADBAND_MM || fabsf(velocity_mm_s) > INTEGRAL_DEADBAND_MM;
-    const float integral_limit = ki > 0.0f ? clampf((pid->output_limit - fabsf(output_without_integral)) / ki, 0.0f, INTEGRAL_LIMIT_MM) : 0.0f;
+    const float proposed_integral = pid->integral + error * dt_seconds;
+    const float candidate_output = proportional + ki * proposed_integral + derivative_term;
+    const bool saturated_high = candidate_output > pid->output_limit;
+    const bool saturated_low = candidate_output < -pid->output_limit;
+    const bool anti_windup =
+        (saturated_high && error > 0.0f) ||
+        (saturated_low && error < 0.0f);
 
-    pid->integral = clampf(pid->integral, -INTEGRAL_LIMIT_MM, INTEGRAL_LIMIT_MM);
-
-    if (should_integrate) {
-        const float proposed_integral = clampf(pid->integral + error * dt_seconds, -integral_limit, integral_limit);
-        const float candidate_output = proportional + ki * proposed_integral + derivative_term;
-        const bool saturated_high = candidate_output > pid->output_limit;
-        const bool saturated_low = candidate_output < -pid->output_limit;
-        const bool anti_windup = saturated_high || saturated_low;
-
-        if (!anti_windup) {
-            pid->integral = proposed_integral;
-        }
+    if (ki > 0.0f && !anti_windup) {
+        pid->integral = proposed_integral;
     }
 
     const float output = proportional + ki * pid->integral + derivative_term;
@@ -275,43 +271,6 @@ static esp_err_t set_neutral(uint16_t x_us, uint16_t y_us)
 
 static uint32_t s_telemetry_sequence = 0;
 
-esp_err_t pid_controller_set_kalman_config(float measurement_variance, float acceleration_variance)
-{
-    if (!isfinite(measurement_variance) || !isfinite(acceleration_variance) ||
-        measurement_variance <= 0.0f || acceleration_variance <= 0.0f ||
-        measurement_variance > 1000.0f || acceleration_variance > 100000.0f) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    portENTER_CRITICAL(&s_pid_config_mux);
-    s_ball_filter.measurement_variance = measurement_variance;
-    s_ball_filter.acceleration_variance = acceleration_variance;
-    s_ball_filter.initialized = false;
-    memset(&s_ball_filter.x, 0, sizeof(s_ball_filter.x));
-    memset(&s_ball_filter.y, 0, sizeof(s_ball_filter.y));
-    portEXIT_CRITICAL(&s_pid_config_mux);
-
-    ESP_LOGI(TAG, "Kalman config updated: measurement_variance=%.3f acceleration_variance=%.3f",
-             (double)measurement_variance,
-             (double)acceleration_variance);
-
-    return ESP_OK;
-}
-
-esp_err_t pid_controller_get_kalman_config(float *measurement_variance, float *acceleration_variance)
-{
-    if (measurement_variance == NULL || acceleration_variance == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    portENTER_CRITICAL(&s_pid_config_mux);
-    *measurement_variance = s_ball_filter.measurement_variance;
-    *acceleration_variance = s_ball_filter.acceleration_variance;
-    portEXIT_CRITICAL(&s_pid_config_mux);
-
-    return ESP_OK;
-}
-
 static void control_task(void *arg)
 {
     (void)arg;
@@ -321,6 +280,10 @@ static void control_task(void *arg)
     bool have_sequence = false;
     uint32_t previous_sequence = 0;
     int64_t previous_update_us = 0;
+    float previous_ball_x_mm = 0.0f;
+    float previous_ball_y_mm = 0.0f;
+    float filtered_velocity_x_mm_s = 0.0f;
+    float filtered_velocity_y_mm_s = 0.0f;
 
     float command_x_us = 0.0f;
     float command_y_us = 0.0f;
@@ -357,14 +320,14 @@ static void control_task(void *arg)
         portEXIT_CRITICAL(&s_pid_config_mux);
 
         if (reset_requested) {
-            kalman_filter_reset(&s_ball_filter);
-
             s_pid_x.integral = 0.0f;
             s_pid_y.integral = 0.0f;
 
             have_sequence = false;
             previous_update_us = 0;
 
+            filtered_velocity_x_mm_s = 0.0f;
+            filtered_velocity_y_mm_s = 0.0f;
             command_x_us = 0.0f;
             command_y_us = 0.0f;
         }
@@ -389,11 +352,11 @@ static void control_task(void *arg)
             command_x_us = 0.0f;
             command_y_us = 0.0f;
 
-            kalman_filter_reset(&s_ball_filter);
-
             s_pid_x.integral = 0.0f;
             s_pid_y.integral = 0.0f;
             have_sequence = false;
+            filtered_velocity_x_mm_s = 0.0f;
+            filtered_velocity_y_mm_s = 0.0f;
 
             if (CONTROL_OUTPUT_ENABLED) {
                 esp_err_t error = set_neutral(neutral_x_us, neutral_y_us);
@@ -416,23 +379,32 @@ static void control_task(void *arg)
 
             const float measured_x_mm = pixels_to_mm((float)measurement.center_x, PLATE_CENTER_X_PX);
             const float measured_y_mm = pixels_to_mm((float)measurement.center_y, PLATE_CENTER_Y_PX);
+            const float ball_x_mm = measured_x_mm;
+            const float ball_y_mm = measured_y_mm;
+            const float measured_velocity_x_mm_s =
+                have_sequence && dt_seconds > 0.0f && dt_seconds <= 0.25f
+                    ? (ball_x_mm - previous_ball_x_mm) / dt_seconds
+                    : 0.0f;
+            const float measured_velocity_y_mm_s =
+                have_sequence && dt_seconds > 0.0f && dt_seconds <= 0.25f
+                    ? (ball_y_mm - previous_ball_y_mm) / dt_seconds
+                    : 0.0f;
 
-            if (!kalman_filter_update(&s_ball_filter, measured_x_mm, measured_y_mm, dt_seconds)) {
-                continue;
+            if (have_sequence && dt_seconds > 0.0f && dt_seconds <= 0.25f) {
+                filtered_velocity_x_mm_s = low_pass_filter(
+                    measured_velocity_x_mm_s,
+                    filtered_velocity_x_mm_s,
+                    dt_seconds
+                );
+                filtered_velocity_y_mm_s = low_pass_filter(
+                    measured_velocity_y_mm_s,
+                    filtered_velocity_y_mm_s,
+                    dt_seconds
+                );
+            } else {
+                filtered_velocity_x_mm_s = 0.0f;
+                filtered_velocity_y_mm_s = 0.0f;
             }
-
-            float ball_x_mm;
-            float ball_y_mm;
-            float ball_vx_mm_s;
-            float ball_vy_mm_s;
-
-            kalman_filter_get_state(
-                &s_ball_filter,
-                &ball_x_mm,
-                &ball_y_mm,
-                &ball_vx_mm_s,
-                &ball_vy_mm_s
-            );
 
             const float error_x = target_x_mm - ball_x_mm;
             const float error_y = target_y_mm - ball_y_mm;
@@ -453,14 +425,16 @@ static void control_task(void *arg)
                 command_y_us = 0.0f;
             }
             else {
-                pid_output_x_us = pid_update(&s_pid_x, error_x, ball_vx_mm_s, dt_seconds);
-                pid_output_y_us = pid_update(&s_pid_y, error_y, ball_vy_mm_s, dt_seconds);
+                pid_output_x_us = pid_update(&s_pid_x, error_x, filtered_velocity_x_mm_s, dt_seconds);
+                pid_output_y_us = pid_update(&s_pid_y, error_y, filtered_velocity_y_mm_s, dt_seconds);
                 command_x_us = limit_slew(pid_output_x_us, command_x_us, dt_seconds);
                 command_y_us = limit_slew(pid_output_y_us, command_y_us, dt_seconds);
             }
 
             previous_sequence = measurement.sequence;
             previous_update_us = now_us;
+            previous_ball_x_mm = ball_x_mm;
+            previous_ball_y_mm = ball_y_mm;
             have_sequence = true;
 
             const int x_pulse = (int)(neutral_x_us + SERVO_X_SIGN * command_x_us);
@@ -491,8 +465,8 @@ static void control_task(void *arg)
                 .error_x_mm = error_x,
                 .error_y_mm = error_y,
 
-                .velocity_x_mm_s = ball_vx_mm_s,
-                .velocity_y_mm_s = ball_vy_mm_s,
+                .velocity_x_mm_s = filtered_velocity_x_mm_s,
+                .velocity_y_mm_s = filtered_velocity_y_mm_s,
 
                 .pid_output_x_us = pid_output_x_us,
                 .pid_output_y_us = pid_output_y_us,
@@ -534,8 +508,6 @@ static void control_task(void *arg)
 
 esp_err_t pid_controller_init(void)
 {
-    kalman_filter_init(&s_ball_filter);
-
     BaseType_t result = xTaskCreate(
         control_task,
         "pid_control",

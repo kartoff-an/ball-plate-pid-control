@@ -102,8 +102,7 @@ esp_err_t telemetry_init(void);
  * - ESP_OK: Mode updated successfully.
  * - ESP_ERR_INVALID_ARG: Invalid telemetry mode.
  *
- * @note Changing the telemetry mode does not reset the PID controller
- *       or Kalman filter.
+ * @note Changing the telemetry mode does not reset the PID controller.
  */
 esp_err_t telemetry_set_mode(telemetry_mode_t mode);
 

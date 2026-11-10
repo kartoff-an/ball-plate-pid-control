@@ -31,3 +31,15 @@ ball-plate-pid-control/
 * Implement independent PID controllers for two axes.
 * Stabilize the ball within a defined target region.
 * Monitor system state and control parameters through the desktop GUI.
+
+## Recording Telemetry
+
+Connect the computer to the ESP32-S3 access point, then run:
+
+```powershell
+python scripts\record_telemetry.py --output telemetry.csv
+```
+
+The script listens for position telemetry on UDP port `9003` and records elapsed
+time in seconds, ball X/Y position, and X/Y error in millimeters. Press `Ctrl+C`
+to stop recording. Use `--port` to select a different UDP port.

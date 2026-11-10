@@ -22,7 +22,6 @@ TELEMETRY_MODES = {
     "Velocity": "velocity",
     "Servo": "servo",
     "PID Analysis": "pid_analysis",
-    "Kalman": "kalman",
 }
 
 
@@ -287,31 +286,6 @@ class PlotsWidget(QWidget):
         }
         self._stack.addWidget(pid_page)
 
-        # Kalman analysis page
-        kalman_page = QWidget()
-        kalman_layout = QVBoxLayout(kalman_page)
-        estimate_plot = pg.PlotWidget()
-        innovation_plot = pg.PlotWidget()
-        setup_plot(estimate_plot, "Kalman estimate vs measurement", "Time", "Position", "mm")
-        setup_plot(innovation_plot, "Innovation", "Time", "Residual", "mm")
-        innovation_plot.setXLink(estimate_plot)
-        maybe_add_selection_y_line(innovation_plot)
-        kalman_layout.addWidget(estimate_plot)
-        kalman_layout.addWidget(innovation_plot)
-        self._pages["kalman"] = {
-            "primary": estimate_plot,
-            "secondary": innovation_plot,
-            "curves": {
-                "measurement_x": estimate_plot.plot(pen=solid(X_COLOR), name="X measured", connect="finite"),
-                "filtered_x": estimate_plot.plot(pen=dashed(X_COLOR), name="X filtered", connect="finite"),
-                "measurement_y": estimate_plot.plot(pen=solid(Y_COLOR), name="Y measured", connect="finite"),
-                "filtered_y": estimate_plot.plot(pen=dashed(Y_COLOR), name="Y filtered", connect="finite"),
-                "innovation_x": innovation_plot.plot(pen=solid(X_COLOR), name="X innovation", connect="finite"),
-                "innovation_y": innovation_plot.plot(pen=solid(Y_COLOR), name="Y innovation", connect="finite"),
-            },
-        }
-        self._stack.addWidget(kalman_page)
-
     def _on_plot_click(self, plot, event):
         if event.button() != Qt.MouseButton.LeftButton or not self._samples:
             return
@@ -364,17 +338,6 @@ class PlotsWidget(QWidget):
                 f"Selected: t={time_value:.3f}s | P=({sample.get('p_x', 0.0):.2f}, {sample.get('p_y', 0.0):.2f}) | "
                 f"I=({sample.get('i_x', 0.0):.2f}, {sample.get('i_y', 0.0):.2f}) | "
                 f"D=({sample.get('d_x', 0.0):.2f}, {sample.get('d_y', 0.0):.2f})"
-            )
-        if self._mode == "kalman":
-            measured_x = _safe_float(sample.get("measured_x", np.nan), np.nan)
-            measured_y = _safe_float(sample.get("measured_y", np.nan), np.nan)
-            filtered_x = _safe_float(sample.get("filtered_x", np.nan), np.nan)
-            filtered_y = _safe_float(sample.get("filtered_y", np.nan), np.nan)
-            innovation_x = _safe_float(sample.get("innovation_x", np.nan), np.nan)
-            innovation_y = _safe_float(sample.get("innovation_y", np.nan), np.nan)
-            return (
-                f"Selected: t={time_value:.3f}s | measured=({measured_x:.2f}, {measured_y:.2f}) mm | "
-                f"filtered=({filtered_x:.2f}, {filtered_y:.2f}) mm | innovation=({innovation_x:.2f}, {innovation_y:.2f}) mm"
             )
         return f"Selected: t={time_value:.3f}s"
 
@@ -429,8 +392,6 @@ class PlotsWidget(QWidget):
                 "time": float(time),
                 "measured_x": _safe_float(getattr(sample, "measurement_x_mm", getattr(sample, "ball_x_mm", None)), np.nan),
                 "measured_y": _safe_float(getattr(sample, "measurement_y_mm", getattr(sample, "ball_y_mm", None)), np.nan),
-                "filtered_x": _safe_float(getattr(sample, "ball_x_mm", None), np.nan),
-                "filtered_y": _safe_float(getattr(sample, "ball_y_mm", None), np.nan),
                 "target_x": _safe_float(getattr(sample, "target_x_mm", None), np.nan),
                 "target_y": _safe_float(getattr(sample, "target_y_mm", None), np.nan),
                 "velocity_x": _safe_float(getattr(sample, "velocity_x_mm_s", None), np.nan),
@@ -441,8 +402,6 @@ class PlotsWidget(QWidget):
                 "servo_y": _safe_float(getattr(sample, "servo_y_us", None), np.nan),
                 "servo_neutral_x": _safe_float(getattr(sample, "servo_neutral_x_us", None), np.nan),
                 "servo_neutral_y": _safe_float(getattr(sample, "servo_neutral_y_us", None), np.nan),
-                "innovation_x": _safe_float(getattr(sample, "ball_x_mm", None), np.nan) - _safe_float(getattr(sample, "measurement_x_mm", getattr(sample, "ball_x_mm", None)), np.nan),
-                "innovation_y": _safe_float(getattr(sample, "ball_y_mm", None), np.nan) - _safe_float(getattr(sample, "measurement_y_mm", getattr(sample, "ball_y_mm", None)), np.nan),
             }
         else:
             mx, my = measured if measured is not None else (np.nan, np.nan)
@@ -451,8 +410,6 @@ class PlotsWidget(QWidget):
                 "time": float(time),
                 "measured_x": _safe_float(mx, np.nan),
                 "measured_y": _safe_float(my, np.nan),
-                "filtered_x": _safe_float(mx, np.nan),
-                "filtered_y": _safe_float(my, np.nan),
                 "target_x": _safe_float(tx, np.nan),
                 "target_y": _safe_float(ty, np.nan),
                 "velocity_x": np.nan,
@@ -463,8 +420,6 @@ class PlotsWidget(QWidget):
                 "servo_y": np.nan,
                 "servo_neutral_x": np.nan,
                 "servo_neutral_y": np.nan,
-                "innovation_x": np.nan,
-                "innovation_y": np.nan,
             }
 
         self._samples.append(entry)
@@ -536,14 +491,6 @@ class PlotsWidget(QWidget):
                 page["curves"]["p_y"].setData(time_values, series("p_y"))
                 page["curves"]["i_y"].setData(time_values, series("i_y"))
                 page["curves"]["d_y"].setData(time_values, series("d_y"))
-            elif mode == "kalman":
-                page["curves"]["measurement_x"].setData(time_values, series("measured_x"))
-                page["curves"]["measurement_y"].setData(time_values, series("measured_y"))
-                page["curves"]["filtered_x"].setData(time_values, series("filtered_x"))
-                page["curves"]["filtered_y"].setData(time_values, series("filtered_y"))
-                page["curves"]["innovation_x"].setData(time_values, series("innovation_x"))
-                page["curves"]["innovation_y"].setData(time_values, series("innovation_y"))
-
         if self._mode in self._pages:
             for curve in self._pages[self._mode]["curves"].values():
                 curve.setVisible(True)

@@ -63,7 +63,7 @@
 #define SERVO_NEUTRAL_Y_US          1500
 #define SERVO_MIN_US                1000
 #define SERVO_MAX_US                2000
-#define SERVO_MAX_CORRECTION_US     80.0f
+#define SERVO_MAX_CORRECTION_US     125.0f
 #define SERVO_MAX_SLEW_US_PER_SEC   600.0f
 
 #define PID_KP_MAX                  10.0f

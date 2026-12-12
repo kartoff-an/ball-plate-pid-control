@@ -36,6 +36,8 @@ The GUI:
 - sends JSON target, PID gain, servo-neutral, control, and telemetry-mode commands to the S3 on UDP port 9002;
 - provides live plots and optional CSV position telemetry recording.
 
+See [project documentation](docs/project-documentation.md) for the control
+diagram, hardware wiring, GUI calibration, response plots, and project views.
 
 ## Quick Start
 

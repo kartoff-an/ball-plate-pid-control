@@ -20,6 +20,17 @@ from widgets.plots import PlotsWidget
 from widgets.telemetry import TelemetryWidget
 from widgets.controller_panel import ControllerPanel
 
+from PyQt6.QtWidgets import (
+    QHBoxLayout,
+    QVBoxLayout,
+    QWidget,
+    QPushButton,
+    QStackedWidget,
+    QFileDialog,
+)
+
+from record_telemetry import TelemetryRecorder
+
 import config
 
 log = logging.getLogger(__name__)
@@ -43,11 +54,15 @@ class BallPlateWindow(QWidget):
         self.telemetry.setVisible(False)
         self.plots = PlotsWidget()
         self.esp_sender = ESPSender()
+        self.telemetry_recorder = TelemetryRecorder()
         self.plots.mode_changed.connect(self.esp_sender.set_telemetry_mode)
         self.controller_panel = ControllerPanel(self.esp_sender)
 
         self.calibrate_button = QPushButton("Calibrate Vision")
         self.calibrate_button.clicked.connect(self.start_calibration)
+
+        self.record_button = QPushButton("Record Telemetry")
+        self.record_button.clicked.connect(self._toggle_telemetry_recording)
 
         self.bridge = TelemetryBridge()
         self.link_monitor = LinkMonitor()
@@ -86,6 +101,7 @@ class BallPlateWindow(QWidget):
     def _setup_ui(self):
         self.preview_header = QHBoxLayout()
         self.preview_header.addWidget(self.calibrate_button)
+        self.preview_header.addWidget(self.record_button)
         self.preview_header.addStretch()
 
         left_layout = QVBoxLayout()
@@ -121,6 +137,7 @@ class BallPlateWindow(QWidget):
 
     def _on_sample(self, sample: TelemetrySample, stats: ReceiverStats):
         """Runs on the Qt thread after the bridge emits a sample."""
+        self.telemetry_recorder.record(sample)
         self.latest_sample = sample
 
         self.link_monitor.packet_received(time.monotonic())
@@ -238,4 +255,47 @@ class BallPlateWindow(QWidget):
         if hasattr(self, "receiver"):
             self.receiver.stop()
 
+        if hasattr(self, "telemetry_recorder"):
+            self.telemetry_recorder.stop()
+
         event.accept()
+
+    def _toggle_telemetry_recording(self):
+        """Start or stop CSV telemetry recording."""
+
+        if self.telemetry_recorder.is_recording:
+            sample_count = self.telemetry_recorder.stop()
+
+            self.record_button.setText("Record Telemetry")
+
+            log.info(
+                "Telemetry recording stopped: %d samples saved to %s",
+                sample_count,
+                self.telemetry_recorder.output_path,
+            )
+
+            return
+
+        output_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Telemetry Recording",
+            "telemetry.csv",
+            "CSV Files (*.csv)",
+        )
+
+        if not output_path:
+            return
+
+        if not output_path.lower().endswith(".csv"):
+            output_path += ".csv"
+
+        try:
+            self.telemetry_recorder.start(output_path)
+
+        except OSError:
+            log.exception("Could not start telemetry recording")
+            return
+
+        self.record_button.setText("Stop Recording")
+
+        log.info("Telemetry recording started: %s", output_path)

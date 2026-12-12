@@ -1,107 +1,36 @@
-# GUI Development Checklist
+# GUI Implementation Status
 
 **Project:** 2-DOF Ball and Plate Balancing Platform
 **Framework:** PyQt6
-**Current phase:** UI development only
 
-## Phase 1 — Main Window
+## Implemented
 
-* [ ] Initialize `BallPlateWindow` using `QMainWindow`.
-* [ ] Set the application title and initial window dimensions.
-* [ ] Create the central widget and main layout.
-* [ ] Define minimum window dimensions.
-* [ ] Establish consistent margins, spacing, and alignment.
-* [ ] Apply the global stylesheet and typography.
+- [x] Main window, maximized startup, and dashboard layout.
+- [x] Live camera-frame reception and camera-calibration page.
+- [x] Ball position, target position, error, and controller status displays.
+- [x] Target X/Y setpoint controls in millimeters.
+- [x] Independent X/Y PID gain controls.
+- [x] Servo-neutral calibration controls.
+- [x] Start, stop, and reset PID commands.
+- [x] UDP telemetry receiver and stale-link detection.
+- [x] Position, velocity, and servo telemetry parsing.
+- [x] Live position and tracking-error plots.
+- [x] User-selected CSV telemetry recording.
+- [x] Standalone live telemetry viewer.
+- [x] Automated telemetry receiver tests.
 
-## Phase 2 — Header and System Status
+## Communication
 
-* [ ] Display the project name in the header.
-* [ ] Add a system state indicator: Idle, Running, or Stopped.
-* [ ] Add placeholder connection status for the ESP32.
-* [ ] Add placeholder camera status.
-* [ ] Ensure status indicators have distinct visual states.
+- [x] UDP JSON commands from the GUI to the ESP32-S3.
+- [x] UDP telemetry reception from the ESP32-S3.
+- [x] UDP frame reception and reassembly from the ESP32-CAM.
+- [x] Camera registration with repeated `HELO` packets.
+- [x] Thread-safe Qt signal bridge for receiver callbacks.
 
-## Phase 3 — Camera and Ball Tracking Panel
+## Remaining Work
 
-* [x] Create a camera preview placeholder.
-* [x] Maintain the camera preview's aspect ratio when resizing.
-* [x] Display placeholder values for the measured ball X/Y coordinates.
-* [x] Display placeholder values for the target X/Y coordinates.
-* [x] Add visual indicators for the ball position and target position.
-* [x] Clearly label all measurements and units.
-
-## Phase 4 — Setpoint Controls
-
-* [ ] Add a numeric input for target X in millimeters.
-* [ ] Add a numeric input for target Y in millimeters.
-* [ ] Define suitable input ranges and decimal precision.
-* [ ] Add an Apply Setpoint button.
-* [ ] Display the currently selected target.
-* [ ] Validate input values before applying them.
-* [ ] Provide visible feedback when a setpoint is applied.
-
-## Phase 5 — PID Tuning Panel
-
-* [ ] Add separate PID controls for the X-axis.
-* [ ] Add separate PID controls for the Y-axis.
-* [ ] Add numeric inputs for Kp, Ki, and Kd.
-* [ ] Define initial values and appropriate input precision.
-* [ ] Group parameters by control axis.
-* [ ] Add a Reset PID Values button.
-* [ ] Display the current configured PID values.
-
-## Phase 6 — Control Buttons
-
-* [ ] Add a Start Control button.
-* [ ] Add a Stop button with a prominent warning style.
-* [ ] Add a Reset button.
-* [ ] Define UI-only state transitions for each button.
-* [ ] Prevent invalid UI transitions, such as starting while already running.
-* [ ] Make it clear that hardware control is not yet implemented.
-
-## Phase 7 — Telemetry Panel
-
-* [ ] Display plate pitch in degrees.
-* [ ] Display plate roll in degrees.
-* [x] Display X-axis position error in millimeters.
-* [x] Display Y-axis position error in millimeters.
-* [x] Display elapsed time.
-* [x] Use placeholder values until telemetry is implemented.
-* [x] Distinguish unavailable data from actual zero measurements.
-
-## Phase 8 — Plotting Panel
-
-* [x] Create a placeholder for position-versus-time plots.
-* [x] Create a placeholder for tracking-error plots.
-* [x] Label the future axes and measurement units.
-* [ ] Define how the plotting area should resize.
-* [x] Keep plotting logic separate from the main window.
-
-## Phase 9 — Layout and Usability
-
-* [ ] Organize the interface using nested Qt layouts.
-* [ ] Group related controls into clearly labeled sections.
-* [ ] Ensure the interface remains usable at smaller window sizes.
-* [ ] Prevent widgets from overlapping or clipping.
-* [ ] Verify tab order and keyboard navigation.
-* [ ] Check visual consistency across all panels.
-
-## Phase 10 — UI Testing
-
-* [ ] Verify the application launches successfully.
-* [ ] Verify all controls are visible and accessible.
-* [ ] Verify the layout responds correctly to resizing.
-* [ ] Verify setpoint inputs accept and reject appropriate values.
-* [ ] Verify PID reset restores the configured defaults.
-* [ ] Verify Start, Stop, and Reset update the displayed UI state.
-* [ ] Verify placeholders are not presented as live hardware data.
-* [ ] Verify the application closes cleanly.
-
-## Deferred — Hardware Integration
-
-* [ ] Implement serial communication with the ESP32.
-* [ ] Implement live camera capture.
-* [ ] Integrate ball detection and coordinate calibration.
-* [ ] Receive and display actual telemetry.
-* [ ] Send setpoints and PID parameters to the controller.
-* [ ] Implement hardware-safe stopping and communication-loss handling.
+- [ ] Improve layout behavior for smaller window sizes.
+- [ ] Add acknowledgement display for all controller command responses.
+- [ ] Add persistent GUI state for PID gains and servo neutrals.
+- [ ] Expand tests for camera frame reassembly and calibration interactions.
+- [ ] Remove or formally handle any unresolved firmware merge conflicts before hardware validation.

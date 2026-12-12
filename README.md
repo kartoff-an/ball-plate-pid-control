@@ -1,45 +1,51 @@
 # Ball and Plate PID Control
 
-A 2-DOF ball-and-plate balancing platform developed as a Feedback and Control Systems project. The system uses computer vision to track a ball and dual-axis PID control to maintain its position on a tilting plate.
+A 2-DOF ball-and-plate balancing platform developed for a Feedback and Control Systems project. An ESP32-CAM detects the ball, an ESP32-S3 runs the control loop, and a PyQt6 desktop application provides camera calibration, monitoring, configuration, and telemetry recording.
 
 ## System Architecture
 
-* **Firmware:** ESP32-CAM and ESP32-S3 with ESP-IDF.
-* **GUI:** Python and PyQt6 for system monitoring and control.
-* **Computer Vision:** OpenCV for ball tracking and position estimation.
-* **Actuation:** Two servo motors for independent plate-axis control.
+- **Vision node:** ESP32-CAM, ESP-IDF, grayscale capture, bright-region ball detection, ESP-NOW measurement messages, and UDP frame streaming.
+- **Controller node:** ESP32-S3, ESP-IDF, Wi-Fi access point, ESP-NOW measurement receiver, dual-axis PID task, and PCA9685 servo output.
+- **Desktop GUI:** Python, PyQt6, PyQtGraph, and OpenCV-compatible calibration tools.
+- **Actuation:** Two servo motors, with PCA9685 channels 1 and 0 used for the X and Y axes.
 
-## Repository Structure
+## Repository Map
 
 ```text
 ball-plate-pid-control/
 ├── firmware/
-│   ├── esp32_cam/  # ESP32-CAM firmware
-│   └── esp32_s3/   # ESP32-S3 firmware
-├── gui/         # Desktop control interface
-├── docs/        # System documentation
+│   ├── esp32_cam/  # Ball detection and camera streaming
+│   └── esp32_s3/   # Wi-Fi AP, control loop, and servo commands
+├── gui/             # PyQt6 desktop application
+├── tools/
+│   └── calibration/ # Standalone PID and servo calibration utilities
+├── docs/
+│   └── development/ # Development notes and checklists
+├── CAD/             # 3MF and STL mechanical parts
 └── README.md
 ```
 
-## Project Status
+## Communication
 
-**In development.** Software modules, hardware integration, and control algorithms are being implemented incrementally. Camera and communication features may remain placeholders during initial GUI development.
+The ESP32-CAM registers with the ESP32-S3 network and sends packed ball measurements over ESP-NOW. The S3 converts 160 x 120 camera coordinates to ±110 mm plate coordinates, runs the PID loop at 10 ms intervals, and broadcasts UDP telemetry on port 9003.
 
-## Objectives
+The GUI:
 
-* Track ball position using computer vision.
-* Implement independent PID controllers for two axes.
-* Stabilize the ball within a defined target region.
-* Monitor system state and control parameters through the desktop GUI.
+- listens for S3 telemetry at UDP port 9003;
+- receives camera frames at UDP port 9001 after registering with the camera;
+- sends JSON target, PID gain, servo-neutral, control, and telemetry-mode commands to the S3 on UDP port 9002;
+- provides live plots and optional CSV position telemetry recording.
 
-## Recording Telemetry
 
-Connect the computer to the ESP32-S3 access point, then run:
+## Quick Start
 
 ```powershell
-python scripts\record_telemetry.py --output telemetry.csv
+cd gui
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+$env:PYTHONPATH = "src"
+python -m main
 ```
 
-The script listens for position telemetry on UDP port `9003` and records elapsed
-time in seconds, ball X/Y position, and X/Y error in millimeters. Press `Ctrl+C`
-to stop recording. Use `--port` to select a different UDP port.
+Connect the PC to the `BallPlateSystem` Wi-Fi access point before starting the GUI. Build and flash the two ESP-IDF projects with their corresponding README instructions.
